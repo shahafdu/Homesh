@@ -20,6 +20,7 @@ halfway through a task.
 | [`06-library-upkeep.md`](06-library-upkeep.md) | Change notices, photo availability, the converter sandbox | L1-L5, A5 |
 | [`07-notifications.md`](07-notifications.md) | A mailbox on the server, notifications in Homesh Connect, alerts to administrators. **A separate track**: built alone with `-Track notifications` | N1-N4 |
 | [`08-sharing.md`](08-sharing.md) | Sending an old-format file converted to one that opens; ffmpeg's inputs locked down | S1-S2 |
+| [`09-ai-reader.md`](09-ai-reader.md) | Read-only keys, and an MCP server so Claude on the PC can read one folder | R1 |
 | [`ORCHESTRATOR.md`](ORCHESTRATOR.md) | For the session that runs the build: the loop, what to ask the owner | - |
 
 `docs/AI.md` (the rules) and `docs/AI_PLAN.md` (what was agreed) stay the
@@ -61,6 +62,7 @@ Do the tasks in this order. A task may start only when every task in its
 | 24 | **L5** Takeout import | - | M |
 | 25 | **S1** Convert old formats when sending | - | S |
 | 26 | **S2** ffmpeg reads only what it was given | S1 | S |
+| 27 | **R1** Read-only keys and an MCP server | - | M |
 
 M1, L1, L2, L4, L5 and S1 need nothing from the AI tracks and can be done at any
 point. **C1 must be finished before C2**: nothing that changes data is given to
