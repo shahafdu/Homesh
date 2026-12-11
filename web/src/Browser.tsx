@@ -433,8 +433,13 @@ function FileRow(props: {
   isPlaying?: boolean;
   rowRef?: (node: HTMLLIElement | null) => void;
   revealed?: boolean;
+  /** The folder a search found it in. A search shows the same rows as a
+   *  folder, plus where each one lives, so the two cannot drift apart again. */
+  where?: string;
 }) {
-  const { f, view, onPlay, onActions, isPlaying } = props;
+  const { f, view, onPlay, onActions, isPlaying, where } = props;
+  // The whole name and place on hover too, for the view that cuts them.
+  const fullName = where ? `${f.filename}\n${where}` : f.filename;
   // Audio goes to the player bar; everything else opens the viewer.
   //
   // Including the kinds nothing can preview. They used to be inert — a .MSWMM
@@ -457,7 +462,7 @@ function FileRow(props: {
     return (
       <li className={cls} ref={props.rowRef} onClick={click}>
         <span className={`ic ${f.kind}`}>{isPlaying ? "▶" : GLYPH[f.kind]}</span>
-        <span className="nm-clip">{f.filename}</span>
+        <span className="nm-clip" title={fullName}>{f.filename}</span>
         {/* Everything a file can do should be reachable from every view. It was
             only in the detailed one, which made the others feel like previews. */}
         {f.available && openable && (
@@ -488,15 +493,50 @@ function FileRow(props: {
             ⋯
           </button>
         )}
-        <span className="nm" title={f.filename}>
+        <span className="nm" title={fullName}>
           {f.filename}
         </span>
-        <span className="sub">{f.available ? formatSize(f.size) : "offline"}</span>
+        <span className="sub">
+          {f.available ? formatSize(f.size) : "offline"}
+          {where && <span className="in" title={where}>{where.split("/").pop()}</span>}
+        </span>
       </li>
     );
   }
 
   const tags = tagLine(f.meta);
+
+  const actions = f.available ? (
+    openable && (
+      <button
+        className="sendbtn"
+        title={`What to do with ${f.filename}`}
+        aria-label="Actions"
+        onClick={(e) => { e.stopPropagation(); onActions?.(); }}
+      >
+        ⋯
+      </button>
+    )
+  ) : (
+    <span className="badge">offline</span>
+  );
+
+  // A search hit has no tags, length or date to fill the folder's columns, and
+  // sat in that eight-column grid regardless: the name got a third of the row
+  // and was cut. Its own row is name and place, then size.
+  if (where) {
+    return (
+      <li className={`hit ${cls}`} ref={props.rowRef} onClick={click}>
+        <span className={`ic ${f.kind}`}>{isPlaying ? "▶" : GLYPH[f.kind]}</span>
+        <span className="nm" title={fullName}>
+          <span className="nm-text">{f.filename}</span>
+          <span className="where">{where}</span>
+        </span>
+        <span className="meta">{formatSize(f.size)}</span>
+        <span className="meta actions">{actions}</span>
+      </li>
+    );
+  }
 
   return (
     <li className={cls} ref={props.rowRef} onClick={click}>
@@ -505,7 +545,7 @@ function FileRow(props: {
           corrupt tag must never leave you unable to tell what a file is. That is
           why these are separate columns rather than a title that falls back to
           the filename. */}
-      <span className="nm" title={f.filename}>
+      <span className="nm" title={fullName}>
         {/* Its own element, because on a phone the filename is clamped to two
             lines — and with the tags inside that box, a long name filled both
             lines and clipped them away entirely. Which is exactly what happened:
@@ -527,22 +567,7 @@ function FileRow(props: {
       <span className="meta date">{formatDate(f.mtime)}</span>
       {/* Last, because it is a control rather than a fact about the file. Sitting
           between the length and the date it read as belonging to one of them. */}
-      <span className="meta actions">
-        {f.available ? (
-          openable && (
-            <button
-              className="sendbtn"
-              title={`What to do with ${f.filename}`}
-              aria-label="Actions"
-              onClick={(e) => { e.stopPropagation(); onActions?.(); }}
-            >
-              ⋯
-            </button>
-          )
-        ) : (
-          <span className="badge">offline</span>
-        )}
-      </span>
+      <span className="meta actions">{actions}</span>
     </li>
   );
 }
@@ -733,68 +758,30 @@ function Results(props: {
   const files = hits.map(hitAsFile);
   if (hits.length === 0) return <p className="muted">Nothing matches “{query}”.</p>;
 
-  const tiles = view.startsWith("tiles");
+  const open = (h: SearchHit) => {
+    if (!h.available) return;
+    const same = files.filter((f) => (h.kind === "audio" ? f.kind === "audio" : f.kind === h.kind));
+    const at = Math.max(0, same.findIndex((f) => f.item_id === h.item_id));
+    if (h.kind === "audio") onPlay(same, at, "");
+    else onView(same, at);
+  };
 
   return (
     <ul className={containerClass(view)}>
       {hits.map((h, i) => (
-        <li
-          key={h.item_id}
-          className={`hit${h.available ? "" : " offline"}${
-            playingId === h.item_id ? " nowplaying" : ""
-          }`}
-          onClick={() =>
-            h.available &&
-            (h.kind === "audio"
-              ? onPlay(files.filter((f) => f.kind === "audio"), Math.max(0,
-                  files.filter((f) => f.kind === "audio").findIndex((f) => f.item_id === h.item_id)),
-                  "")
-              : onView(files.filter((f) => f.kind === h.kind), Math.max(0,
-                  files.filter((f) => f.kind === h.kind).findIndex((f) => f.item_id === h.item_id))))
-          }
-        >
-          {tiles ? (
-            <>
-              <Thumb item={h} size={view === "tiles-large" ? "large" : "small"} />
-              <span className="nm" title={h.filename}>
-                {h.filename}
-              </span>
-              <span className="sub">{h.path.split("/").pop()}</span>
-            </>
-          ) : view === "columns" ? (
-            <>
-              <span className={`ic ${h.kind}`}>{GLYPH[h.kind]}</span>
-              {h.filename}
-            </>
-          ) : (
-            <>
-              <span className={`ic ${h.kind}`}>{GLYPH[h.kind]}</span>
-              <span className="nm">
-                <span className="nm-text">{h.filename}</span>
-                {/* Where it lives matters as much as what it is called. */}
-                <span className="where">{h.path}</span>
-              </span>
-              <span className="meta">{formatSize(h.size)}</span>
-              <span className="meta">
-                {h.available ? (
-                  <button
-                    className="sendbtn"
-                    aria-label="Actions"
-                    title={`What to do with ${h.filename}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onActions(files[i], files, h.path);
-                    }}
-                  >
-                    ⋯
-                  </button>
-                ) : (
-                  <span className="badge">offline</span>
-                )}
-              </span>
-            </>
-          )}
-        </li>
+        // Not keyed by the item alone: a file kept in two folders is one item
+        // found twice. With a repeated key React reused the wrong rows when the
+        // view changed, so tiles came out half in the details layout -- no
+        // artwork, and the size printed over the name.
+        <FileRow
+          key={`${h.item_id}|${h.path}|${h.filename}|${i}`}
+          f={files[i]}
+          where={h.path}
+          view={view}
+          isPlaying={playingId === h.item_id}
+          onPlay={() => open(h)}
+          onActions={() => onActions(files[i], files, h.path)}
+        />
       ))}
     </ul>
   );
