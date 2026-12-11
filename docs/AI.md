@@ -150,9 +150,13 @@ song's tags. Choose the folder with that in mind.
    `tools\mcp\homesh_mcp.py`.
 
 It offers three tools, all marked read-only: `list_folder`, `search` (by name),
-and `get_file`, which gives a photo as a picture, a document's text (cut at
-100,000 characters, with a note saying so), a video's picture and length, and a
-song's tags and length. File names and paths are shown as the library shows them.
+and `get_file`, which gives a photo as a picture, a document's text, a video's
+picture and length, and a song's tags and length. A long document comes about
+100,000 characters of pages at a time, ending with the `from_page` to ask for
+next. A scanned document has no text, so its pages come as pictures instead,
+four at a time, which Claude reads as it reads a photo. A PDF may be up to
+256 MB; the last one opened is kept in memory, so paging through it does not
+fetch it again. File names and paths are shown as the library shows them.
 It talks only to Homesh on this PC (`http://localhost:8080`; `HOMESH_URL` to
 change it, which must stay on this machine), and nothing is opened to the
 network.

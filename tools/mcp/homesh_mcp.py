@@ -39,6 +39,12 @@ MAX_CHARS = 100_000
 # Never pulled whole into memory past this; a photo that large is sent as the
 # server's own screen-sized copy instead.
 MAX_FETCH = 64 * 1024 * 1024
+# A PDF has to be whole for its text to be read, and rulebooks and scanned
+# manuals run well past MAX_FETCH. Held once, for paging through it.
+MAX_PDF_FETCH = 256 * 1024 * 1024
+# A scanned document has no text, so its pages are sent as pictures instead, a
+# few at a time: each one costs about as much as a page of text to read.
+SCAN_PAGES = 4
 
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
@@ -237,7 +243,21 @@ class Homesh:
             lines.append(f"Length: {_duration(row.get('_duration'))}")
         return "\n".join(lines)
 
-    def get_file(self, item_id: str) -> list:
+    def _pdf_bytes(self, item_id: str) -> bytes:
+        # The last PDF read stays in memory: reading a long one is page after
+        # page of the same file, and each fetch of a large one from Drive is
+        # long. One file only, so memory stays bounded by MAX_PDF_FETCH.
+        held = getattr(self, "_held_pdf", None)
+        if held and held[0] == item_id:
+            return held[1]
+        url = self._get(f"/api/items/{item_id}/url").json()["url"]
+        if not url.startswith("/api/stream/"):
+            raise Refused("Homesh answered with something unexpected.")
+        data = self._fetch(url, limit=MAX_PDF_FETCH)
+        self._held_pdf = (item_id, data)
+        return data
+
+    def get_file(self, item_id: str, from_page: int = 1) -> list:
         """The file, as Claude can take it: [text] or [text, (image bytes, format)]."""
         row = self._row_for(item_id)
         header = self.describe(row)
@@ -264,10 +284,13 @@ class Homesh:
             return [header + "\n\n" + UNTRUSTED + "\n\n" + capped(decode(self._bytes(row["id"])))]
         if kind == "document":
             if ext == "pdf":
-                pdf = self._bytes(row["id"])
+                pdf = self._pdf_bytes(row["id"])
             else:
                 pdf = self._fetch(f"/api/documents/{row['id']}")
-            return [header + "\n\n" + UNTRUSTED + "\n\n" + capped(pdf_text(pdf))]
+            text = pdf_text(pdf, from_page)
+            if text.startswith(NO_TEXT):
+                return [header + "\n\n" + text, *scanned_pages(pdf, from_page)]
+            return [header + "\n\n" + UNTRUSTED + "\n\n" + text]
         return [header + "\n\nThis is not a photo, document, video or song, so only its "
                          "details are shown."]
 
@@ -295,26 +318,80 @@ def capped(body: str) -> str:
               "are shown.]")
 
 
-def pdf_text(data: bytes) -> str:
+NO_TEXT = "(These pages have no text in them"
+
+
+def pdf_text(data: bytes, from_page: int = 1) -> str:
+    """The text from `from_page` on, up to MAX_CHARS, ending with where to go next.
+
+    A rulebook runs to hundreds of pages, far past one answer's worth of text,
+    so the text comes a stretch at a time and says which page to ask for next.
+    """
     from pypdf import PdfReader
 
     try:
         reader = PdfReader(io.BytesIO(data))
+        count = len(reader.pages)
+        first = max(1, int(from_page))
+        if first > count:
+            return f"(This document has {count} pages; there is no page {first}.)"
         pages = []
         total = 0
-        for page in reader.pages:
-            pages.append(page.extract_text() or "")
-            total += len(pages[-1])
-            if total > MAX_CHARS:
+        last = first - 1
+        for number in range(first, count + 1):
+            page = (reader.pages[number - 1].extract_text() or "").strip()
+            if pages and total + len(page) > MAX_CHARS:
                 break
+            pages.append(f"[Page {number}]\n{page}" if page else f"[Page {number}]")
+            total += len(page)
+            last = number
     except Exception:  # noqa: BLE001 - a document is untrusted input
         # pypdf fails on a malformed file in more ways than its own error types
         # (DependencyError for some encryption is a bare Exception, and a broken
         # page raises TypeError or IndexError); each must reach the person as a
         # sentence, not as "error executing tool".
         raise Refused("That document could not be read.") from None
-    text = "\n\n".join(p.strip() for p in pages).strip()
-    return text or "(This document has no text in it; it may be scanned pages.)"
+    if total == 0:
+        # Scanned pages: the caller sends them as pictures.
+        return NO_TEXT + "; they are scanned, so they follow as pictures.)"
+    text = capped("\n\n".join(pages))
+    if last < count:
+        text += (f"\n\n[Pages {first}-{last} of {count}. For more, open it again "
+                 f"with from_page={last + 1}.]")
+    elif first > 1 or count > 1:
+        text += f"\n\n[Pages {first}-{last} of {count}: the end of the document.]"
+    return text
+
+
+def scanned_pages(data: bytes, from_page: int = 1) -> list:
+    """Pages of a scanned PDF as pictures, SCAN_PAGES at a time, then where to go next."""
+    import pypdfium2 as pdfium
+
+    try:
+        doc = pdfium.PdfDocument(data)
+        try:
+            count = len(doc)
+            first = max(1, int(from_page))
+            last = min(count, first + SCAN_PAGES - 1)
+            parts: list = []
+            for number in range(first, last + 1):
+                page = doc[number - 1]
+                width, height = page.get_size()
+                bitmap = page.render(scale=MAX_SIDE / max(width, height, 1))
+                buf = io.BytesIO()
+                bitmap.to_pil().convert("RGB").save(buf, "JPEG", quality=80)
+                parts.append(f"[Page {number}]")
+                parts.append((buf.getvalue(), "jpeg"))
+        finally:
+            doc.close()
+    except Exception:  # noqa: BLE001 - a document is untrusted input
+        raise Refused("That document's pages could not be drawn.") from None
+    if last < count:
+        parts.append(f"[Pages {first}-{last} of {count}. For more, open it again "
+                     f"with from_page={last + 1}.]")
+    else:
+        parts.append(f"[Pages {first}-{last} of {count}: the end of the document.]")
+    return parts
 
 
 def scaled(data: bytes) -> tuple[bytes, str]:
@@ -398,11 +475,12 @@ def build_server(make_client=None):
             raise ToolError(str(exc)) from None
 
     @server.tool(annotations=reading("Open a file"), structured_output=False)
-    def get_file(id: str) -> list:  # noqa: A002 - the name the tool is called with
+    def get_file(id: str, from_page: int = 1) -> list:  # noqa: A002 - the name the tool is called with
         """Open a file by its id: a photo as a picture, a document's text, a video's
-        picture and length, or a song's tags and length."""
+        picture and length, or a song's tags and length. A long PDF comes a stretch
+        of pages at a time; the text ends by saying which from_page to ask for next."""
         try:
-            parts = client().get_file(id)
+            parts = client().get_file(id, from_page)
         except Refused as exc:
             raise ToolError(str(exc)) from None
         return [Image(data=p[0], format=p[1]) if isinstance(p, tuple) else p for p in parts]

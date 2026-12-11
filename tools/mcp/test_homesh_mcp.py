@@ -370,3 +370,77 @@ class TestUntrustedFiles:
         monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1_000_000)
         _header, (data, _fmt) = listed.get_file(PHOTO)
         assert fake.requests[-1].url.params["size"] == "screen"
+
+
+def _pages(texts: list[str]) -> bytes:
+    """A PDF with one page per string."""
+    from pypdf import PdfReader, PdfWriter
+
+    writer = PdfWriter()
+    for words in texts:
+        writer.add_page(PdfReader(io.BytesIO(_pdf(words))).pages[0])
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+class TestLongDocuments:
+    def test_pages_come_a_stretch_at_a_time(self, monkeypatch):
+        monkeypatch.setattr(hm, "MAX_CHARS", 40)
+        pdf = _pages([f"page{n}text page{n}text" for n in range(1, 6)])
+        first = hm.pdf_text(pdf)
+        assert "[Page 1]" in first and "page1text" in first
+        assert "[Page 3]" not in first
+        assert "from_page=3" in first and "of 5" in first
+        rest = hm.pdf_text(pdf, from_page=5)
+        assert "page5text" in rest and "the end of the document" in rest
+
+    def test_a_page_past_the_end_says_so(self):
+        assert "there is no page 9" in hm.pdf_text(_pages(["a", "b"]), from_page=9)
+
+    def test_a_pdf_larger_than_the_photo_limit_is_still_read(self, listed, fake, monkeypatch):
+        monkeypatch.setattr(hm, "MAX_FETCH", 10)
+        (body,) = listed.get_file(PDF)
+        assert "Hello from a manual" in body
+
+    def test_paging_does_not_fetch_the_file_again(self, listed, fake):
+        listed.get_file(PDF)
+        fetched = len(fake.requests)
+        listed.get_file(PDF, 1)
+        assert len(fake.requests) == fetched
+
+
+def _blank(pages: int) -> bytes:
+    """A PDF of pages with no text, as a scan has."""
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(width=300, height=400)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+class TestScannedDocuments:
+    def test_scanned_pages_come_as_pictures_a_few_at_a_time(self):
+        parts = hm.scanned_pages(_blank(6))
+        images = [p for p in parts if isinstance(p, tuple)]
+        assert len(images) == hm.SCAN_PAGES
+        assert all(fmt == "jpeg" for _d, fmt in images)
+        with Image.open(io.BytesIO(images[0][0])) as img:
+            assert max(img.size) == hm.MAX_SIDE
+        assert "from_page=5" in parts[-1]
+        rest = hm.scanned_pages(_blank(6), from_page=5)
+        assert len([p for p in rest if isinstance(p, tuple)]) == 2
+        assert "the end of the document" in rest[-1]
+
+    def test_a_scanned_pdf_is_opened_as_pictures(self, listed, monkeypatch):
+        monkeypatch.setitem(BYTES, PDF, _blank(2))
+        header, *rest = listed.get_file(PDF)
+        assert "they follow as pictures" in header
+        assert sum(isinstance(p, tuple) for p in rest) == 2
+
+    def test_pages_that_cannot_be_drawn_are_a_sentence(self):
+        with pytest.raises(hm.Refused, match="could not be drawn"):
+            hm.scanned_pages(b"%PDF-1.4 not really")
