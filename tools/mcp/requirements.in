@@ -1,0 +1,5 @@
+# What the MCP server needs. Regenerate requirements.txt with the command in its header.
+mcp
+httpx
+pypdf
+pillow

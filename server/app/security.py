@@ -113,7 +113,9 @@ async def optional_user(request: Request) -> CurrentUser | None:
 
     token = request.cookies.get(SESSION_COOKIE)
     if not token:
-        return None
+        # A read-only key, already checked by app/apikeys.gate before any route
+        # ran: that is also what confines it to GET on a short list of reads.
+        return getattr(request.state, "key_user", None)
     return _lookup(token)
 
 

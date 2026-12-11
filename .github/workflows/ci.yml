@@ -135,6 +135,26 @@ jobs:
           # 33 bytes and failed validation.
         run: pytest tests -q
 
+  mcp:
+    name: MCP reader — lint & tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # The hashed set Claude's machine installs, tested against a fake Homesh.
+      - name: Install
+        run: |
+          pip install --require-hashes -r tools/mcp/requirements.txt
+          pip install pytest ruff pip-audit
+      - name: Known vulnerabilities
+        run: pip-audit --strict -r tools/mcp/requirements.txt
+      - name: Lint
+        run: ruff check --config server/pyproject.toml tools/mcp
+      - name: Tests
+        run: python -m pytest tools/mcp -q
+
   web:
     name: Web — typecheck & build
     runs-on: ubuntu-latest

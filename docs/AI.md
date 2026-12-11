@@ -111,6 +111,61 @@ model behaving well. Concretely, it **cannot**:
 `server/app/ai.py` reaches neither the catalog nor the API: a caller hands it
 text and gets text back. Whatever acts on the answer does so as the user.
 
+## Letting Claude read a folder
+
+Claude Code or Claude Desktop on the PC can list, search and open the files of
+one folder you choose, and can never change, move or delete anything. It signs in
+with a **read-only key** belonging to an ordinary account, not as you: an AI
+driving your own signed-in browser would act with all your rights, every folder
+and every administrator's control.
+
+**Whatever Claude opens is sent to Anthropic**, the company behind it: a
+document's text, a photo scaled down to 1568 pixels, a video's still picture, a
+song's tags. Choose the folder with that in mind.
+
+1. **Make an account for it** in People, and give it only the folder to be read,
+   as you would for a person. It must stay an ordinary account: a key is refused
+   for an administrator or the owner, and stops working if its account is made
+   one later.
+2. **Make the key** on the PC, with Homesh running:
+
+   ```powershell
+   .\tools\reader-key.ps1 -Account <the account's handle>
+   ```
+
+   The key goes to `.local\reader-key`, which is not tracked, and is not printed.
+3. **Install what the tool server needs**, once:
+
+   ```powershell
+   python -m pip install --require-hashes -r tools\mcp\requirements.txt
+   ```
+4. **Add it to Claude.** For Claude Code, from the repository:
+
+   ```powershell
+   claude mcp add homesh -- python tools\mcp\homesh_mcp.py
+   ```
+
+   For Claude Desktop, add a server to its `claude_desktop_config.json` whose
+   `command` is `python` and whose `args` is the full path of
+   `tools\mcp\homesh_mcp.py`.
+
+It offers three tools, all marked read-only: `list_folder`, `search` (by name),
+and `get_file`, which gives a photo as a picture, a document's text (cut at
+100,000 characters, with a note saying so), a video's picture and length, and a
+song's tags and length. File names and paths are shown as the library shows them.
+It talks only to Homesh on this PC (`http://localhost:8080`; `HOMESH_URL` to
+change it, which must stay on this machine), and nothing is opened to the
+network.
+
+What keeps it to reading is the server, not the tool: a key works only for `GET`
+on a short list of reads (`ALLOWED` in `server/app/apikeys.py`), and is refused
+anywhere else before the route runs, so a route added later is closed to keys
+until someone adds it on purpose. Each file it opens is written to the audit log
+as `apikey.read`, with the file and the key.
+
+`.\tools\reader-key.ps1 -List` shows the keys and when each was last used;
+`-Revoke <id>` stops one working. Making a new key does not stop the old one.
+
 ## What is cached, and why that makes it cheap
 
 Judgements land in `item_metadata` with `origin='ai'`, beside the file's own tags
@@ -142,6 +197,8 @@ on demand, never bulk.
 - ✅ The server side of each person's history and the household's audit
   (`/api/assistant/history`, `/api/assistant/audit`; `server/app/aihistory.py`,
   migration 030).
+- ✅ Read-only keys and the MCP server that lets Claude on the PC read one folder
+  (`server/app/apikeys.py`, migration 031, `tools/mcp/homesh_mcp.py`).
 - ⬜ Everything else is planned in **`AI_PLAN.md`** — embeddings, video, faces,
   the model catalogue, the background worker, history, voice and tagging, with
   the order to build them in.

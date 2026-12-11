@@ -146,12 +146,12 @@ to one goes to the other.
 | 3 · Control tower & zones | ✅ done | Denon verified against the real receiver; rooms, sessions, transport, seek, volume, occupancy, the tower UI |
 | 4 · TV apps | ✅ done | Android TV app in daily use, **with its own video player** for what a WebView cannot decode. No Gradle: aapt2/javac/d8/apksigner, 33 KB, built by CI every commit. A phone launcher app too (`docs/PHONE_APP.md`). webOS dropped; Tizen only if a screen turns out to have no box |
 | 5 · Playlists & music intelligence | 🔨 | Winamp import done, nearly every track matched; sharing and reordering work. AcoustID tag repair not started |
-| 6 · AI | ⬜ | See **AI design decisions** below, and the full plan in `docs/AI_PLAN.md` (October 2026: embeddings, video, faces, model catalogue, night worker, history). Built so far: the model router and catalogue with their **Assistant and AI** page, and history and audit (server only). The page already shows night-work progress once the worker's routes exist. Backups landed first, deliberately |
+| 6 · AI | ⬜ | See **AI design decisions** below, and the full plan in `docs/AI_PLAN.md` (October 2026: embeddings, video, faces, model catalogue, night worker, history). Built so far: the model router and catalogue with their **Assistant and AI** page, and history and audit (server only), and read-only keys with an MCP server so Claude on the PC can read one folder (`docs/AI.md`). The page already shows night-work progress once the worker's routes exist. Backups landed first, deliberately |
 | 7 · Photo availability | 🔨 | RAID→Drive copy is a documented setup outside Homesh; Homesh Connect wakes the PC (`WAKE_MAC`, `docs/PHONE_APP.md`). Takeout gap-fill not started |
 | 8 · Optional transcode | ❌ overtaken | It was never optional for this library — see §3.2.1 of ARCHITECTURE for what actually happened |
 | 9 · Public release | 🔨 | Public since August. Docs current as of 14 September 2026; screenshots outstanding |
 
-**Tests: 1175 passing, and the web unit tests (`npm test`). Migrations: 030. Lint: clean. CI green.**
+**Tests: 1206 passing, 30 for the MCP reader (`tools/mcp`), and the web unit tests (`npm test`). Migrations: 031. Lint: clean. CI green.**
 
 ### AI design decisions — agreed, mostly not yet built
 
@@ -325,8 +325,10 @@ server/app/       config, db, main, auth, security, people, access, prefs, libra
                   notify, notify_api (the mailbox phones read), alerts (what administrators are told),
                   webguard (headers, cross-origin writes, log redaction),
                   childenv (the environment child programs get),
+                  apikeys (read-only keys for a program reading one folder; no route
+                  makes one, `python -m app.apikeys` in the container does),
                   sources/{base,local,gdrive}
-server/migrations 030 of them, plain SQL, tracked in `schema_migrations` and applied at
+server/migrations 031 of them, plain SQL, tracked in `schema_migrations` and applied at
                   startup. `ls server/migrations` is the list
 server/tests/     one module per surface
 web/src/          App, Browser, Viewer, Player, Slideshow, Zones, Playlists, People,
@@ -346,6 +348,8 @@ tools/            probe-denon.ps1, configure-network.ps1, run-tests.ps1,
                   homesh-common.ps1, verify-ci.ps1, scan-apk.py, githooks/
                   run-build.ps1 + autobuild/ (builds docs/design unattended;
                   what it needs from the owner lands in .local/build/NEEDS-YOU.md)
+                  reader-key.ps1 + mcp/ (the MCP server that lets Claude on the PC
+                  read one folder with a read-only key; docs/AI.md)
 (repo root)       "Start Homesh.cmd", "Add a folder to Homesh.cmd", "Sign in to the
                   standby.cmd" — the jobs done by double-click rather than
                   through a terminal

@@ -19,7 +19,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 
-from . import aihistory, alerts, lanaddr, webguard
+from . import aihistory, alerts, apikeys, lanaddr, webguard
 from .ai_api import router as ai_router
 from .assistant_api import router as assistant_router
 from .auth import ensure_bootstrap_code
@@ -284,6 +284,11 @@ async def learn_our_address(request, call_next):
     """
     lanaddr.note_host(request.headers.get("host"))
     return await call_next(request)
+
+
+# Declared last, so it runs first: a read-only key is refused anywhere off its
+# list before any other middleware or route sees the request.
+app.middleware("http")(apikeys.gate)
 
 
 @app.get("/api/health")

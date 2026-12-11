@@ -643,6 +643,14 @@ has been asked. Asking it things from the app is not built yet.
 
 On the standby the page can be read but not changed.
 
+### Letting Claude on the PC read one folder
+
+Claude Code or Claude Desktop on the PC can be allowed to list, search and look at the
+files of one folder, and nothing else: it signs in with a read-only key belonging to an
+ordinary account you make for it in People, never as you. Whatever it opens is sent to
+Anthropic, so choose the folder with that in mind. The steps are in
+[Letting Claude read a folder](AI.md#letting-claude-read-a-folder).
+
 ---
 
 ## 18. Not built yet
