@@ -273,12 +273,18 @@ class Homesh:
 
 
 def decode(data: bytes) -> str:
-    for encoding in ("utf-8-sig", "utf-16"):
+    # UTF-16 only when the file says so with a byte-order mark: without one,
+    # almost any even number of bytes decodes as UTF-16, so a file in a local
+    # code page came back as a page of CJK characters instead of its words.
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
         try:
-            return data.decode(encoding)
+            return data.decode("utf-16")
         except UnicodeDecodeError:
-            continue
-    return data.decode("latin-1")
+            pass
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("latin-1")
 
 
 def capped(body: str) -> str:
@@ -291,7 +297,6 @@ def capped(body: str) -> str:
 
 def pdf_text(data: bytes) -> str:
     from pypdf import PdfReader
-    from pypdf.errors import PdfReadError
 
     try:
         reader = PdfReader(io.BytesIO(data))
@@ -302,7 +307,11 @@ def pdf_text(data: bytes) -> str:
             total += len(pages[-1])
             if total > MAX_CHARS:
                 break
-    except (PdfReadError, ValueError, KeyError):
+    except Exception:  # noqa: BLE001 - a document is untrusted input
+        # pypdf fails on a malformed file in more ways than its own error types
+        # (DependencyError for some encryption is a bare Exception, and a broken
+        # page raises TypeError or IndexError); each must reach the person as a
+        # sentence, not as "error executing tool".
         raise Refused("That document could not be read.") from None
     text = "\n\n".join(p.strip() for p in pages).strip()
     return text or "(This document has no text in it; it may be scanned pages.)"
@@ -320,7 +329,9 @@ def scaled(data: bytes) -> tuple[bytes, str]:
                 img = img.convert("RGB")
             out = io.BytesIO()
             img.save(out, format="JPEG", quality=85)
-    except (UnidentifiedImageError, OSError, ValueError):
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
+        # A decompression bomb is not an OSError; refused here, a photo that
+        # trips it falls back to the server's own screen-sized copy.
         raise Refused("That picture could not be read.") from None
     return out.getvalue(), "jpeg"
 

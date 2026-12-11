@@ -141,7 +141,7 @@ class FakeHomesh:
                 return httpx.Response(403, json={"detail": "invalid media token"})
             return httpx.Response(200, content=BYTES[parts[2]])
         if parts[:2] == ["api", "thumb"]:
-            if parts[2] in (CLIP, HEIC):
+            if parts[2] in (CLIP, HEIC) or q.get("size") == "screen":
                 return httpx.Response(200, content=_webp(640, 360))
             return httpx.Response(404, json={"detail": "no thumbnail"})
         if parts[:2] == ["api", "documents"]:
@@ -338,3 +338,35 @@ class TestTheServer:
         assert not isinstance(exc.value, UnexpectedToolError)
         assert str(exc.value).endswith(
             "That file is on a drive that is off or not connected right now.")
+
+
+class TestUntrustedFiles:
+    def test_text_without_a_byte_order_mark_is_not_read_as_utf16(self):
+        # Eight bytes of Latin-1: decoded as UTF-16 they are four CJK characters.
+        assert hm.decode(b"caf\xe9 ok!") == "caf\xe9 ok!"
+
+    def test_utf16_with_its_mark_is_read(self):
+        assert hm.decode("Grüße".encode("utf-16")) == "Grüße"
+
+    def test_utf8_is_read(self):
+        assert hm.decode("Grüße".encode()) == "Grüße"
+
+    def test_a_document_pypdf_trips_over_is_a_sentence(self, monkeypatch):
+        import pypdf
+
+        def broken(*_a, **_k):
+            raise pypdf.errors.DependencyError("cryptography is required for AES")
+
+        monkeypatch.setattr(pypdf, "PdfReader", broken)
+        with pytest.raises(hm.Refused, match="could not be read"):
+            hm.pdf_text(_pdf("anything"))
+
+    def test_a_decompression_bomb_is_a_sentence(self, monkeypatch):
+        monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1000)
+        with pytest.raises(hm.Refused, match="could not be read"):
+            hm.scaled(_png(100, 100))
+
+    def test_a_bomb_falls_back_to_the_servers_copy(self, listed, fake, monkeypatch):
+        monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1_000_000)
+        _header, (data, _fmt) = listed.get_file(PHOTO)
+        assert fake.requests[-1].url.params["size"] == "screen"
