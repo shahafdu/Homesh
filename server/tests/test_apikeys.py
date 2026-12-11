@@ -86,7 +86,11 @@ class TestReading:
         _uid, _kid, key, prefix = reader
         r = anon_client.get(f"/api/browse?path={prefix}/Photos/2019/Greece",
                             headers=_bearer(key))
-        assert r.status_code != 200 or r.json()["files"] == []
+        # Not an empty listing: a folder outside the scope is not confirmed to exist.
+        assert r.status_code == 404
+        top = anon_client.get(f"/api/browse?path={prefix}", headers=_bearer(key)).json()
+        assert [d["name"] for d in top["dirs"]] == ["Music"]
+        assert top["files"] == []
 
         assert anon_client.get("/api/search?q=beach", headers=_bearer(key)).json() == []
         hits = anon_client.get("/api/search?q=track", headers=_bearer(key)).json()
@@ -106,10 +110,22 @@ class TestReading:
         assert r.status_code == 200
         assert r.content[:4] == b"RIFF"
 
-    def test_lists_only_its_folders(self, anon_client, reader):
+    def test_lists_only_its_folders(self, anon_client, db, reader):
         _uid, _kid, key, prefix = reader
+        # A second folder open to the whole household, but not granted to the reader.
+        elsewhere = f"/local/elsewhere{uuid.uuid4().hex[:6]}"
+        with db.begin() as conn:
+            conn.execute(
+                text("INSERT INTO sources (kind, name, mount_prefix, audience) "
+                     "VALUES ('local', 'Elsewhere', :p, 'everyone')"),
+                {"p": elsewhere},
+            )
         r = anon_client.get("/api/sources", headers=_bearer(key))
         assert r.status_code == 200
+        listed = [s["mount_prefix"] for s in r.json()]
+        assert prefix in listed
+        assert elsewhere not in listed
+        assert all(s["scan"]["error"] is None for s in r.json())
 
     def test_a_bearer_that_is_not_a_key_is_not_a_sign_in(self, anon_client, reader):
         _uid, _kid, _key, prefix = reader
@@ -220,6 +236,21 @@ class TestRefusedKeys:
 
 
 class TestRecord:
+    @pytest.mark.parametrize("path,audited", [
+        ("/api/stream/{id}", True),
+        ("/api/thumb/{id}", True),
+        ("/api/documents/{id}", True),
+        ("/api/items/{id}/url", False),
+        ("/api/browse", False),
+        ("/api/search", False),
+    ])
+    def test_what_counts_as_opening_a_file(self, path, audited):
+        item = str(uuid.uuid4())
+        m = apikeys._OPENED.match(path.format(id=item))
+        assert bool(m) is audited
+        if m:
+            assert m.group(1) == item
+
     def test_last_used_is_kept(self, anon_client, db, reader):
         _uid, kid, key, prefix = reader
         anon_client.get(f"/api/browse?path={prefix}/Music", headers=_bearer(key))
