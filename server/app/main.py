@@ -99,6 +99,12 @@ async def lifespan(app: FastAPI):
         # on it now.
         aihistory.close_stale()
 
+        # Nor is a scan: this process runs them all.
+        from .scanner import close_interrupted
+
+        if released := close_interrupted():
+            log.info("%d scan(s) cut off by the restart will run again", released)
+
         # The standby's accounts and sources come from the PC's backups. Letting
         # it register folders of its own would write rows the next restore
         # replaces, and a first-run code there would let whoever reached it

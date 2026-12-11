@@ -1220,28 +1220,12 @@ button.danger {
 
 /* ── Long filenames on a phone ───────────────────────────────────────────────
    A name is the one thing that must never be replaced by metadata, so it cannot
-   simply be cut. On a narrow screen it wraps to two lines and then ellipsises,
-   which shows the start and the extension — the two ends people read. */
+   simply be cut. On a narrow screen it wraps in full, with the tags folded
+   under it rather than in columns. */
 @media (max-width: 720px) {
-  /* The name wraps to two lines; whatever sits under it is not part of that
-     count. Clamping the whole cell meant a long filename used both lines and
-     hid the tags — the columns a phone shows instead of the desktop's. */
   .rows .nm { display: flex; flex-direction: column; min-width: 0; }
-  .rows .nm-text, .cols li .nm-clip {
-    white-space: normal;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    word-break: break-word;
-  }
-  .tiles .nm {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    white-space: normal;
-    word-break: break-word;
-  }
+  /* No longer clamped to two lines: names of a shelf of books differ at the
+     end, which is exactly what the clamp cut. They wrap in full, as on the PC. */
   /* Sticky chrome costs vertical space, which a phone has least of. */
   .toolbar { top: 52px; }
 }
@@ -1830,7 +1814,7 @@ a.msg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* -- Whole names --------------------------------------------------------------
    The filename is the one thing that identifies a file, and every view cut it
-   to one line: a shelf of rulebooks whose names differ only at the end read as
+   (to one line, or two on a phone): a shelf of rulebooks whose names differ only at the end read as
    the same book over and over. Names now wrap, in every view, and so does the
    folder under a search hit. Long words break anywhere rather than overflow. */
 .rows .nm, .rows .nm-text, .rows .where {

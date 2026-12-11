@@ -258,6 +258,10 @@ function describeScan(s: Source): string {
       ? `Scanning — ${scan.seen.toLocaleString()} found so far`
       : "Scanning — starting…";
   }
+  // Cut off by a restart is not a fault in the folder: it is simply next in line.
+  if (scan?.state === "failed" && scan.error?.startsWith("The server restarted")) {
+    return `${files} · waiting to be scanned again`;
+  }
   if (scan?.state === "failed") return `${files} · scan failed: ${scan.error ?? "unknown"}`;
   if (!scan?.state) return `${files} · never scanned`;
   return s.last_seen_at ? `${files} · scanned ${formatDate(s.last_seen_at)}` : files;

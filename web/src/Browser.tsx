@@ -725,7 +725,7 @@ function Folder(props: {
 
       {rows.map((f, i) => (
         <FileRow
-          key={f.item_id}
+          key={`${f.item_id}|${f.filename}`}
           f={f}
           rowRef={f.item_id === props.highlight ? revealRef : undefined}
           revealed={f.item_id === props.highlight}

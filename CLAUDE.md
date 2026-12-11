@@ -151,7 +151,7 @@ to one goes to the other.
 | 8 · Optional transcode | ❌ overtaken | It was never optional for this library — see §3.2.1 of ARCHITECTURE for what actually happened |
 | 9 · Public release | 🔨 | Public since August. Docs current as of 14 September 2026; screenshots outstanding |
 
-**Tests: 1212 passing, 36 for the MCP reader (`tools/mcp`), and the web unit tests (`npm test`). Migrations: 031. Lint: clean. CI green.**
+**Tests: 1214 passing, 36 for the MCP reader (`tools/mcp`), and the web unit tests (`npm test`). Migrations: 031. Lint: clean. CI green.**
 
 ### AI design decisions — agreed, mostly not yet built
 

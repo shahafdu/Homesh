@@ -99,3 +99,51 @@ class TestClassify:
     def test_unicode_filename(self):
         kind, ext = classify("שיר בעברית.mp3")
         assert (kind, ext) == ("audio", "mp3")
+
+
+def _state(db, sid):
+    with db.connect() as conn:
+        return conn.execute(
+            text("SELECT scan_state, scan_ended_at, scan_error FROM sources WHERE id = :s"),
+            {"s": str(sid)},
+        ).one()
+
+
+def test_a_scan_that_breaks_is_not_left_running(db, source):
+    """A folder left 'running' is never scanned again: everything waits for it."""
+    import pytest
+
+    sid, _prefix, root = source
+
+    class Breaks(LocalConnector):
+        def walk(self):
+            yield from list(super().walk())[:2]
+            raise OSError("the drive went away")
+
+    with pytest.raises(OSError):
+        scan_source(sid, Breaks(root))
+    state, _ended, error = _state(db, sid)
+    assert state == "failed"
+    assert "the drive went away" in error
+
+
+def test_scans_cut_off_by_a_restart_are_released_and_due(db, source):
+    from datetime import timedelta
+
+    from app.scanner import INTERRUPTED, close_interrupted
+    from app.upkeep import _due
+
+    sid, _prefix, root = source
+    scan_source(sid, LocalConnector(root))
+    with db.begin() as conn:
+        conn.execute(
+            text("UPDATE sources SET scan_state = 'running', scan_ended_at = NULL WHERE id = :s"),
+            {"s": str(sid)},
+        )
+    assert sid not in [s for s, _n in _due(timedelta(hours=24))]
+
+    assert close_interrupted() == 1
+    state, ended, error = _state(db, sid)
+    assert (state, ended, error) == ("failed", None, INTERRUPTED)
+    assert sid in [s for s, _n in _due(timedelta(hours=24))]
+    assert close_interrupted() == 0

@@ -42,7 +42,60 @@ class ScanResult:
         return (end - self.started_at).total_seconds()
 
 
+INTERRUPTED = "The server restarted during this scan; it is being scanned again."
+BROKE_OFF = "The scan stopped part-way: {}"
+
+
+def _mark_failed(source_id: UUID, why: str) -> None:
+    with get_engine().begin() as conn:
+        conn.execute(
+            text(
+                """
+                UPDATE sources
+                SET scan_state = 'failed', scan_ended_at = now(), scan_error = :why
+                WHERE id = :sid AND scan_state = 'running'
+                """
+            ),
+            {"sid": str(source_id), "why": why[:500]},
+        )
+
+
+def close_interrupted() -> int:
+    """Release scans that nothing is running any more. Called at startup.
+
+    Scans run in this one server process, so after a restart none is running,
+    whatever the table says. A folder left 'running' was never scanned again:
+    the schedule, Drive's change feed and the Rescan button all wait for a
+    running scan to finish, and this one never would. Folders sat like that
+    for months, with new files never appearing. They are left with no end
+    time, which makes them due at once.
+    """
+    with get_engine().begin() as conn:
+        return conn.execute(
+            text(
+                """
+                UPDATE sources
+                SET scan_state = 'failed', scan_ended_at = NULL, scan_error = :why
+                WHERE scan_state = 'running'
+                """
+            ),
+            {"why": INTERRUPTED},
+        ).rowcount
+
+
 def scan_source(source_id: UUID, connector: LocalConnector) -> ScanResult:
+    """Scan one source, and never leave it marked running when it stops."""
+    try:
+        return _scan_source(source_id, connector)
+    except BaseException as exc:
+        try:
+            _mark_failed(source_id, BROKE_OFF.format(exc or type(exc).__name__))
+        except Exception:  # noqa: BLE001
+            log.warning("could not record a failed scan", exc_info=True)
+        raise
+
+
+def _scan_source(source_id: UUID, connector: LocalConnector) -> ScanResult:
     result = ScanResult(source_id=source_id)
 
     if not connector.available:
