@@ -72,7 +72,9 @@ is described in the [user guide](USER_GUIDE.md).
 `PHONE_APPS` in the PC's `.env` lists other web apps to offer as buttons under
 **Open Homesh** -- `Name|address on the PC`, separated by semicolons. The phone
 learns the list from the PC, never from the standby, and replaces it whole each
-time, so an app removed on the PC disappears from the phone too.
+time, so an app removed on the PC disappears from the phone too. It asks each time
+it finds the server and, from 1.11.1, each time you come back to its menu from
+Homesh or an app, so a new app appears without closing the phone app first.
 
 With apps listed, the first screen is a menu: it finds the server and offers
 **Open Homesh** beside them rather than opening Homesh by itself, and closing

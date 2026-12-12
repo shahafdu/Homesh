@@ -613,6 +613,8 @@ public final class PhoneActivity extends Activity {
         }
         showNotifyRow();
 
+        if (inApp || handedOff) relearn();
+
         if (inApp) {
             inApp = false;
             say("");
@@ -954,6 +956,22 @@ public final class PhoneActivity extends Activity {
         wake.setEnabled(!waking);
         wake.setText(waking ? "Waking… this takes about a minute"
                 : wakeFailed ? "Try again" : "Wake the main server");
+    }
+
+    /**
+     * Ask the PC again for its apps and addresses, on coming back to the menu.
+     *
+     * <p>Only finding the server used to ask, and coming back from Homesh or an
+     * app shows the menu without looking again. A phone that is never swiped
+     * away therefore never heard of an app added on the PC, which is how one
+     * was added and did not appear.
+     */
+    private void relearn() {
+        String at = reachedAt;
+        if (at == null) return;
+        String lan = lan();
+        String origin = Vault.get(this, KEY_ORIGIN);
+        new Thread(() -> rememberOrigin(at, lan, origin)).start();
     }
 
     /**
