@@ -10,11 +10,14 @@ separate passes, so a first scan is fast and the folder view becomes usable imme
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from uuid import UUID
 
+from psycopg.errors import DeadlockDetected
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 from .db import get_engine
 from .sources.base import PLAYLIST_EXTS, classify
@@ -24,6 +27,23 @@ log = logging.getLogger("homesh.scanner")
 
 BATCH = 500
 
+# Times a batch is written again after the database broke a deadlock by
+# cancelling it. The batch was rolled back whole, so writing it again is safe.
+DEADLOCK_RETRIES = 4
+
+# The sources being scanned at this moment. Scans run in this one process, so
+# this is the truth about them, where `scan_state` is only what was last
+# written down: a second press of Rescan arrives before the first scan has
+# recorded anything, and two scans of one folder used to run side by side and
+# deadlock on the same rows.
+_active: set[UUID] = set()
+_active_guard = threading.Lock()
+
+
+def is_scanning(source_id: UUID) -> bool:
+    with _active_guard:
+        return source_id in _active
+
 
 @dataclass
 class ScanResult:
@@ -32,6 +52,8 @@ class ScanResult:
     updated: int = 0
     vanished: int = 0
     playlists: int = 0
+    # Nothing was done: this source was already being scanned.
+    skipped: bool = False
     errors: list[str] = field(default_factory=list)
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     finished_at: datetime | None = None
@@ -84,7 +106,14 @@ def close_interrupted() -> int:
 
 
 def scan_source(source_id: UUID, connector: LocalConnector) -> ScanResult:
-    """Scan one source, and never leave it marked running when it stops."""
+    """Scan one source, once at a time, and never leave it marked running."""
+    with _active_guard:
+        if source_id in _active:
+            log.info("already scanning this source; not starting a second scan")
+            return ScanResult(
+                source_id=source_id, skipped=True, finished_at=datetime.now(UTC)
+            )
+        _active.add(source_id)
     try:
         return _scan_source(source_id, connector)
     except BaseException as exc:
@@ -93,6 +122,9 @@ def scan_source(source_id: UUID, connector: LocalConnector) -> ScanResult:
         except Exception:  # noqa: BLE001
             log.warning("could not record a failed scan", exc_info=True)
         raise
+    finally:
+        with _active_guard:
+            _active.discard(source_id)
 
 
 def _scan_source(source_id: UUID, connector: LocalConnector) -> ScanResult:
@@ -147,8 +179,27 @@ def _scan_source(source_id: UUID, connector: LocalConnector) -> ScanResult:
     )
 
     def flush() -> None:
+        """Write the batch, again if the database cancelled it over a deadlock.
+
+        One item can have copies in two sources, so scans of two folders can
+        still want the same rows in opposite orders.
+        """
         if not batch:
             return
+        for attempt in range(DEADLOCK_RETRIES + 1):
+            try:
+                added, updated = write_batch()
+                break
+            except OperationalError as exc:
+                if attempt == DEADLOCK_RETRIES or not isinstance(exc.orig, DeadlockDetected):
+                    raise
+                log.info("a batch met a deadlock; writing it again")
+        result.added += added
+        result.updated += updated
+        batch.clear()
+
+    def write_batch() -> tuple[int, int]:
+        added = updated = 0
         with engine.begin() as conn:
             for row in batch:
                 # One statement per file keeps the reconcile logic legible; the volumes
@@ -196,7 +247,7 @@ def _scan_source(source_id: UUID, connector: LocalConnector) -> ScanResult:
                             "md5": row["content_md5"],
                         },
                     )
-                    result.added += 1
+                    added += 1
                 else:
                     conn.execute(
                         text(
@@ -220,18 +271,23 @@ def _scan_source(source_id: UUID, connector: LocalConnector) -> ScanResult:
                     # a file catalogued as "other" under an older version should
                     # not stay that way for the life of the library. Five family event
                     # tapes sat unopenable for exactly this reason.
+                    #
+                    # Only where something differs. On a rescan almost nothing
+                    # does, and an untouched row is not locked.
                     conn.execute(
                         text(
                             """
                             UPDATE items
                             SET size_bytes = :size, kind = CAST(:kind AS item_kind)
                             WHERE id = :iid
+                              AND (size_bytes IS DISTINCT FROM :size
+                                   OR kind IS DISTINCT FROM CAST(:kind AS item_kind))
                             """
                         ),
                         {"size": row["size"], "kind": row["kind"], "iid": str(existing[1])},
                     )
-                    result.updated += 1
-        batch.clear()
+                    updated += 1
+        return added, updated
 
     for dir_path, entry in connector.walk():
         kind, ext = classify(entry.name)

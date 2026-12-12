@@ -107,8 +107,17 @@ export default function Sources(props: { onClose: () => void }) {
                   className="compact"
                   disabled={s.scan?.state === "running"}
                   onClick={async () => {
-                    await scanSource(s.id);
-                    refresh();
+                    // Shown as running at once, which also starts the polling
+                    // above: asking now would find a scan that has not yet
+                    // recorded anything, and leave the button live.
+                    setSources((all) =>
+                      all?.map((o) =>
+                        o.id === s.id
+                          ? { ...o, scan: { ...o.scan, seen: 0, error: null, state: "running" } }
+                          : o,
+                      ) ?? all,
+                    );
+                    await scanSource(s.id).catch(refresh);
                   }}
                 >
                   {s.scan?.state === "running" ? "Scanning…" : "Rescan"}

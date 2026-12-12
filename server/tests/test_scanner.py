@@ -147,3 +147,86 @@ def test_scans_cut_off_by_a_restart_are_released_and_due(db, source):
     assert (state, ended, error) == ("failed", None, INTERRUPTED)
     assert sid in [s for s, _n in _due(timedelta(hours=24))]
     assert close_interrupted() == 0
+
+
+def test_a_second_scan_of_a_folder_being_scanned_does_nothing(db, source):
+    """Rescan pressed twice ran two scans side by side, and they deadlocked."""
+    from app.scanner import is_scanning
+
+    sid, _prefix, root = source
+    second = []
+
+    class PressedAgain(LocalConnector):
+        def walk(self):
+            assert is_scanning(sid)
+            second.append(scan_source(sid, LocalConnector(root)))
+            yield from super().walk()
+
+    first = scan_source(sid, PressedAgain(root))
+    assert second[0].skipped and second[0].added == 0
+    assert not first.skipped and first.added > 0
+    assert _state(db, sid)[0] == "done"
+    assert not is_scanning(sid)
+
+
+def test_a_rescan_waits_for_no_unchanged_item(db, source):
+    """A file kept in two folders is one item, so scans of both can want it.
+
+    An item that has not changed is not written, so it is not locked: here
+    another transaction holds every item, and the rescan finishes regardless.
+    """
+    import threading
+
+    sid, _prefix, root = source
+    scan_source(sid, LocalConnector(root))
+    done = []
+    with db.begin() as conn:
+        conn.execute(text("SELECT id FROM items FOR UPDATE"))
+        worker = threading.Thread(
+            target=lambda: done.append(scan_source(sid, LocalConnector(root)))
+        )
+        worker.start()
+        worker.join(20)
+        finished = not worker.is_alive()
+    worker.join(20)
+    assert finished
+    assert done[0].updated > 0
+
+
+def test_a_batch_cancelled_over_a_deadlock_is_written_again(db, source, monkeypatch):
+    """The rescan and another transaction take two items in opposite orders."""
+    import threading
+
+    from app import scanner
+
+    sid, _prefix, root = source
+    scan_source(sid, LocalConnector(root))
+    with db.begin() as conn:
+        # Every size differs, so the rescan has to write every item.
+        conn.execute(text("UPDATE items SET size_bytes = -1"))
+    with db.connect() as conn:
+        ids = dict(conn.execute(text("SELECT filename, item_id FROM replicas")).all())
+
+    class Ordered(LocalConnector):
+        def walk(self):
+            yield from sorted(super().walk(), key=lambda e: e[1].name)
+
+    first, last = sorted(ids)[0], sorted(ids)[-1]
+    said = []
+    monkeypatch.setattr(scanner.log, "info", lambda msg, *a: said.append(msg))
+    done = []
+    with db.connect() as conn:
+        trans = conn.begin()
+        # The scan is the one to notice and be cancelled, not this side.
+        conn.execute(text("SET LOCAL deadlock_timeout = '30s'"))
+        lock = text("SELECT id FROM items WHERE id = :i FOR UPDATE")
+        conn.execute(lock, {"i": str(ids[last])})
+        worker = threading.Thread(target=lambda: done.append(scan_source(sid, Ordered(root))))
+        worker.start()
+        worker.join(0.5)  # the scan now holds the first item and waits for the last
+        conn.execute(lock, {"i": str(ids[first])})
+        trans.commit()
+    worker.join(20)
+    assert "a batch met a deadlock; writing it again" in said
+    assert done and done[0].updated == len(ids)
+    assert _state(db, sid)[0] == "done"

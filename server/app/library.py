@@ -21,7 +21,7 @@ from .access import can_read, library_scope, visible
 from .config import get_settings
 from .db import get_engine
 from .metadata import extract_for_source
-from .scanner import scan_source
+from .scanner import is_scanning, scan_source
 from .security import CurrentUser, require_user
 from .sources.local import LocalConnector
 
@@ -859,6 +859,9 @@ async def trigger_scan(
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no such source")
 
+    if is_scanning(source_id):
+        return {"started": False, "source_id": str(source_id)}
+
     connector = connector_for(source_id)
     if connector is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "source has no configured root")
@@ -874,7 +877,8 @@ def _scan_then_extract(source_id: UUID, connector) -> None:
     immediately. Reading tags opens every file, which is far slower — running it
     after means a large library is browsable long before it is fully described.
     """
-    scan_source(source_id, connector)
+    if scan_source(source_id, connector).skipped:
+        return
     # Folders may have moved during a scan, so anything remembered about where
     # things are is now a guess.
     forget_connectors()
