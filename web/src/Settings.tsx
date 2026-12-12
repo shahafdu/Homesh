@@ -47,6 +47,8 @@ export default function Settings(props: {
   onStandby?: boolean;
   /** Opened from Homesh Connect to turn notifications on for that phone. */
   turnOnPhone?: boolean;
+  /** ...or only to link it, notifications left off. */
+  linkOnly?: boolean;
 }) {
   useLockScroll();
   const { prefs, onChange, onLinkDevice, onClose } = props;
@@ -120,6 +122,7 @@ export default function Settings(props: {
         <PhoneNotifications
           onStandby={!!props.onStandby}
           startAsking={!!props.turnOnPhone}
+          linkOnly={!!props.linkOnly}
           alerts={props.isAdmin ? { prefs, onChange } : null}
         />
 
@@ -510,7 +513,9 @@ function PhoneNotifications(props: {
   onStandby: boolean;
   alerts: AlertSwitches;
   startAsking?: boolean;
+  linkOnly?: boolean;
 }) {
+  const linkOnly = !!props.linkOnly;
   const [phones, setPhones] = useState<Phone[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(!!props.startAsking && !props.onStandby);
@@ -520,7 +525,7 @@ function PhoneNotifications(props: {
   useEffect(() => {
     if (props.startAsking) block.current?.scrollIntoView({ block: "start" });
   }, [props.startAsking]);
-  const [label, setLabel] = useState("My phone");
+  const [label, setLabel] = useState(linkOnly ? "My tablet" : "My phone");
   const [busy, setBusy] = useState<"link" | "test" | null>(null);
   const [sure, setSure] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -548,7 +553,7 @@ function PhoneNotifications(props: {
     setNote(null);
     try {
       const { claim } = await newClaim(label.trim() || "My phone");
-      window.location.href = claimLink(claim);
+      window.location.href = claimLink(claim, !linkOnly);
       // A browser that cannot open the link stays where it is.
       window.setTimeout(() => {
         if (document.visibilityState === "visible") {
@@ -636,7 +641,13 @@ function PhoneNotifications(props: {
 
       {asking ? (
         <div>
-          <label htmlFor="phone-label">Name for this phone</label>
+          {linkOnly && (
+            <p className="muted small">
+              Links this device to Homesh Connect, so it shows all your apps. Notifications stay
+              off until you turn them on in Connect.
+            </p>
+          )}
+          <label htmlFor="phone-label">Name for this {linkOnly ? "device" : "phone"}</label>
           <input
             id="phone-label"
             value={label}

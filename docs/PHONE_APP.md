@@ -164,11 +164,18 @@ needs the standby's address is when the PC is off and cannot be asked.
 
 The PC tells its house address to anybody who asks. The rest, which includes
 how to wake it, it tells only to somebody it knows, and it knows the phone app
-by its **notification token** (from 1.11.0). Homesh itself is signed into in the
-browser's tab, whose cookies the app cannot read. So a phone with notifications
-off learns only the house address: turn them on, and the app asks for the rest
-there and then, and again at each check that finds the PC. The token is sent
-only to an address already held for the PC, never to the standby.
+by its **device token** (from 1.11.0). Homesh itself is signed into in the
+browser's tab, whose cookies the app cannot read. The token is sent only to an
+address already held for the PC, never to the standby.
+
+A device gets its token by being linked. Until 1.12.0 that happened only by
+turning notifications on, so a tablet that never did learned only the house
+address, and kept whatever list of apps it had been told before the list was
+made private -- with no sign anything was missing. From 1.12.0 the front page
+offers **Link this device to Homesh** while the PC does not know it: Homesh
+opens at the naming step, and the device comes back linked with notifications
+off. Turning notifications off later stops them and keeps the token, so the
+device stays linked; removing it from Homesh's settings is what unlinks it.
 
 They are stored encrypted (from 1.6.0), with AES-GCM under a key made in the
 Android Keystore. The key cannot be read out by the app or by anybody else,

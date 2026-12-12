@@ -31,8 +31,10 @@ export const newClaim = (label: string) =>
 export const beside = () =>
   api.get<{ apps?: BesideApp[] }>("/tv.address").then((r) => r.apps ?? []);
 
-/** The deep link that hands a claim code to Homesh Connect. */
-export function claimLink(claim: string): string {
+/** The deep link that hands a claim code to Homesh Connect. `notify` false
+ *  links the device with notifications left off. */
+export function claimLink(claim: string, notify = true): string {
   const q = new URLSearchParams({ claim, origin: window.location.origin });
+  if (!notify) q.set("notify", "0");
   return `homeshconnect://notify?${q.toString()}`;
 }

@@ -124,9 +124,13 @@ export default function App() {
   }, [signedIn]);
 
   // Homesh Connect's "Turn on notifications" opens /#notifications: Settings,
-  // at the phone block, already asking for this phone's name. Kept until the
-  // person has signed in, so a sign-in on the way does not lose it.
-  const [turnOnAsked, setTurnOnAsked] = useState(() => window.location.hash === "#notifications");
+  // at the phone block, already asking for this phone's name. Its "Link this
+  // device" opens /#link-device, the same step with notifications left off.
+  // Kept until the person has signed in, so a sign-in on the way does not lose it.
+  const [connectAsk] = useState<"notify" | "link" | null>(() =>
+    window.location.hash === "#notifications" ? "notify"
+      : window.location.hash === "#link-device" ? "link" : null);
+  const [turnOnAsked, setTurnOnAsked] = useState(() => connectAsk !== null);
   useEffect(() => {
     if (!signedIn || !turnOnAsked) return;
     setShowSettings(true);
@@ -373,6 +377,7 @@ export default function App() {
             isAdmin={state.user.is_admin}
             onStandby={health?.role === "standby"}
             turnOnPhone={turnOnAsked}
+            linkOnly={connectAsk === "link"}
             onChange={(patch) => void changePrefs(patch)}
             onLinkDevice={() => {
               setShowSettings(false);

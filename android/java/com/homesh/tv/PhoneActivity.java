@@ -140,6 +140,8 @@ public final class PhoneActivity extends Activity {
     /** Notifications: what state they are in, and the controls that change it. */
     private TextView notifyState;
     private Button notifyTurnOn;
+    /** On the front page while the PC does not know this device. */
+    private Button linkDevice;
     private Button notifyTurnOff;
     private Switch notifyInstant;
     private Switch notifyLockScreen;
@@ -281,10 +283,14 @@ public final class PhoneActivity extends Activity {
                 Vault.put(this, Mailbox.KEY_LOCKSCREEN, on ? "1" : null);
             }
         });
-        notifyTurnOff = button("Turn off on this phone", v -> {
-            Mailbox.turnOff(this, false);
+        // Only notifications stop. The device stays linked, so the PC goes on
+        // telling it the apps; it used to forget its token here, and with it
+        // everything learned since.
+        notifyTurnOff = button("Turn off on this device", v -> {
+            Mailbox.mute(this);
             showNotifyRow();
         });
+        linkDevice = button("Link this device to Homesh", v -> openLink());
 
         // Two pages on one screen. The front holds only the apps -- the reason
         // anyone opens this -- and the gear leads to everything that sets the
@@ -309,6 +315,7 @@ public final class PhoneActivity extends Activity {
         home.addView(openHomesh);
         home.addView(wake);
         home.addView(apps);
+        home.addView(linkDevice);
         home.addView(openTailscale);
 
         Button back = button("←  Back", v -> showSettings(false));
@@ -378,13 +385,15 @@ public final class PhoneActivity extends Activity {
     private void showNotifyRow() {
         boolean on = Mailbox.on(this);
         String who = Vault.get(this, Mailbox.KEY_WHO);
-        notifyState.setText("Notifications: " + (!on ? "off"
+        notifyState.setText("Notifications: " + (!on ? (Mailbox.linked(this)
+                        ? "off (this device is linked to Homesh)" : "off")
                 : (Mailbox.instant(this) ? "on, instant" : "on")
                 + (who != null && !who.isEmpty() ? " for " + who : "")));
         notifyTurnOn.setVisibility(on ? View.GONE : View.VISIBLE);
         notifyInstant.setVisibility(on ? View.VISIBLE : View.GONE);
         notifyLockScreen.setVisibility(on ? View.VISIBLE : View.GONE);
         notifyTurnOff.setVisibility(on ? View.VISIBLE : View.GONE);
+        linkDevice.setVisibility(Mailbox.linked(this) ? View.GONE : View.VISIBLE);
         settingSwitches = true;
         notifyInstant.setChecked(Mailbox.instant(this));
         notifyLockScreen.setChecked("1".equals(Vault.get(this, Mailbox.KEY_LOCKSCREEN)));
@@ -408,6 +417,14 @@ public final class PhoneActivity extends Activity {
             requestPermissions(new String[] {POST_NOTIFICATIONS}, ASK_BEFORE_TURN_ON);
             return;
         }
+        // Already linked: the PC knows this device, so nothing needs asking there.
+        if (Mailbox.linked(this)) {
+            Mailbox.unmute(this);
+            NotifyJob.schedule(this);
+            say("Notifications are on.");
+            showNotifyRow();
+            return;
+        }
         String at = reachedAt != null ? reachedAt : Vault.get(this, KEY_ORIGIN);
         if (at == null) at = lan();
         if (at == null) {
@@ -416,6 +433,18 @@ public final class PhoneActivity extends Activity {
         }
         openAt(at, "/#notifications");
         say("In Homesh, name this phone and press Continue.");
+    }
+
+    /** Homesh's naming step, which sends back a token with notifications left off. */
+    private void openLink() {
+        String at = reachedAt != null ? reachedAt : Vault.get(this, KEY_ORIGIN);
+        if (at == null) at = lan();
+        if (at == null) {
+            say("Find your server first, then link this device.");
+            return;
+        }
+        openAt(at, "/#link-device");
+        say("In Homesh, name this device and press Continue.");
     }
 
     /** Asked before and refused: Android no longer asks, so open its page for this app. */
@@ -469,14 +498,20 @@ public final class PhoneActivity extends Activity {
         Uri data = intent.getData();
         if (Intent.ACTION_VIEW.equals(intent.getAction()) && data != null
                 && "homeshconnect".equals(data.getScheme()) && "notify".equals(data.getHost())) {
-            offerToTurnOn(data.getQueryParameter("claim"), data.getQueryParameter("origin"));
+            offerToTurnOn(data.getQueryParameter("claim"), data.getQueryParameter("origin"),
+                    !"0".equals(data.getQueryParameter("notify")));
         } else if (Mailbox.ACTION_OPEN_MESSAGE.equals(intent.getAction())) {
             openMessage(intent.getStringExtra(Mailbox.EXTRA_SENDER),
                     intent.getStringExtra(Mailbox.EXTRA_PATH));
         }
     }
 
-    private void offerToTurnOn(String claim, String origin) {
+    /**
+     * {@code notify}: false for "Link this device", which registers the device
+     * with notifications left off -- linking is what lets the PC tell it the
+     * household's apps, and a tablet should not need notifications for that.
+     */
+    private void offerToTurnOn(String claim, String origin, boolean notify) {
         // Any web page can produce this link. It is honoured only for an
         // address this app already holds for the PC.
         String address = NotifyRules.match(origin, lan(), Vault.get(this, KEY_ORIGIN));
@@ -485,19 +520,21 @@ public final class PhoneActivity extends Activity {
             return;
         }
         new AlertDialog.Builder(this)
-                .setMessage("Turn on Homesh notifications on this phone?")
-                .setPositiveButton("Turn on", (d, w) -> turnOn(address, claim))
+                .setMessage(notify ? "Turn on Homesh notifications on this device?"
+                        : "Link this device to Homesh?")
+                .setPositiveButton(notify ? "Turn on" : "Link",
+                        (d, w) -> turnOn(address, claim, notify))
                 .setNegativeButton("Cancel", null)
                 .show();
     }
 
-    private void turnOn(String address, String claim) {
+    private void turnOn(String address, String claim, boolean notify) {
         // Normally granted already, by the button that started this. Asked here
         // too for a link that arrived some other way.
-        if (!mayNotify()) {
+        if (notify && !mayNotify()) {
             requestPermissions(new String[] {POST_NOTIFICATIONS}, ASK_NOTIFICATIONS);
         }
-        say("Turning on notifications...");
+        say(notify ? "Turning on notifications..." : "Linking this device...");
         new Thread(() -> {
             String[] got = Mailbox.claim(address, claim);
             runOnUiThread(() -> {
@@ -509,8 +546,13 @@ public final class PhoneActivity extends Activity {
                 Vault.put(this, Mailbox.KEY_TOKEN, got[0]);
                 Vault.put(this, NotifyRules.cursorKey("primary"), got[1]);
                 Vault.put(this, Mailbox.KEY_WHO, got[2]);
-                NotifyJob.schedule(this);
-                say("Notifications are on" + (got[2].isEmpty() ? "." : " for " + got[2] + "."));
+                if (notify) {
+                    NotifyJob.schedule(this);
+                    say("Notifications are on" + (got[2].isEmpty() ? "." : " for " + got[2] + "."));
+                } else {
+                    Mailbox.mute(this);
+                    say("This device is linked to Homesh.");
+                }
                 showNotifyRow();
                 // The token is what the PC knows this app by, so now it can be
                 // asked for the rest: the standby, the apps, how to wake it.

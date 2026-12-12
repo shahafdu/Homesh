@@ -42,6 +42,12 @@ final class Mailbox {
     static final String KEY_WHO = "notify.who";
     static final String KEY_INSTANT = "notify.instant";
     static final String KEY_LOCKSCREEN = "notify.lockscreen";
+    /**
+     * Set while notifications are off on a device that keeps its token. The
+     * token is what the PC knows the device by -- it is how it learns the
+     * household's apps -- so turning notifications off must not throw it away.
+     */
+    static final String KEY_MUTED = "notify.muted";
 
     private static final String TAG = "HomeshMailbox";
     private static final String SYSTEM_CHANNEL = "system";
@@ -66,8 +72,27 @@ final class Mailbox {
         JSONArray messages = new JSONArray();
     }
 
-    static boolean on(Context context) {
+    /** Whether the PC knows this device: it holds a token. */
+    static boolean linked(Context context) {
         return Vault.get(context, KEY_TOKEN) != null;
+    }
+
+    /** Whether notifications are on: linked, and not turned off. */
+    static boolean on(Context context) {
+        return linked(context) && !"1".equals(Vault.get(context, KEY_MUTED));
+    }
+
+    /** Notifications off, the device still linked. */
+    static void mute(Context context) {
+        Vault.put(context, KEY_MUTED, "1");
+        Vault.put(context, KEY_INSTANT, null);
+        lastGood = null;
+        NotifyJob.cancel(context);
+        context.stopService(new Intent(context, NotifyService.class));
+    }
+
+    static void unmute(Context context) {
+        Vault.put(context, KEY_MUTED, null);
     }
 
     static boolean instant(Context context) {
@@ -81,7 +106,7 @@ final class Mailbox {
     static int check(Context context, int waitSeconds) {
         synchronized (LOCK) {
             String token = Vault.get(context, KEY_TOKEN);
-            if (token == null) return 0;
+            if (token == null || !on(context)) return 0;
             try {
                 return fetchAll(context, token, waitSeconds);
             } catch (IOException | JSONException e) {
@@ -246,6 +271,7 @@ final class Mailbox {
     /** Forget this phone's registration and stop everything that ran for it. */
     static void turnOff(Context context, boolean tellThePerson) {
         Vault.put(context, KEY_TOKEN, null);
+        Vault.put(context, KEY_MUTED, null);
         Vault.put(context, KEY_WHO, null);
         Vault.put(context, KEY_INSTANT, null);
         Vault.put(context, NotifyRules.cursorKey("primary"), null);
