@@ -449,3 +449,61 @@ class TestDriveChanges:
         })]
         assert upkeep.drive_changes_once() == 2
         assert self._flagged(db) == {s0, s1}
+
+
+class TestListingRetries:
+    """One dropped request used to end a Drive scan part-way."""
+
+    class Client:
+        def __init__(self, answers):
+            self.answers = list(answers)
+            self.asked = 0
+
+        def get(self, *_a, **_k):
+            import httpx
+
+            self.asked += 1
+            answer = self.answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return httpx.Response(answer, json={"files": [{"id": "x"}]})
+
+    @pytest.fixture(autouse=True)
+    def _no_waiting(self, monkeypatch):
+        import app.sources.gdrive as gdrive
+
+        self.waits = []
+        monkeypatch.setattr(gdrive.time, "sleep", self.waits.append)
+
+    def test_a_dropped_connection_is_asked_again(self):
+        import httpx
+
+        from app.sources.gdrive import _page
+
+        client = self.Client([
+            httpx.RemoteProtocolError("Server disconnected without sending a response."),
+            httpx.ConnectError("Temporary failure in name resolution"),
+            503,
+            200,
+        ])
+        assert _page(client, {})["files"] == [{"id": "x"}]
+        assert client.asked == 4
+        assert self.waits == [2, 5, 15]
+
+    def test_a_refusal_is_not_asked_again(self):
+        from app.sources.gdrive import DriveError, _page
+
+        client = self.Client([404])
+        with pytest.raises(DriveError):
+            _page(client, {})
+        assert client.asked == 1
+
+    def test_an_outage_is_given_up_on(self):
+        import httpx
+
+        from app.sources.gdrive import LIST_RETRY_WAITS, _page
+
+        client = self.Client([httpx.ConnectError("down")] * (len(LIST_RETRY_WAITS) + 1))
+        with pytest.raises(httpx.ConnectError):
+            _page(client, {})
+        assert sum(self.waits) < 180

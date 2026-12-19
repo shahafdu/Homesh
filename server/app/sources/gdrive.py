@@ -49,6 +49,16 @@ FIELDS = "id,name,mimeType,size,modifiedTime,md5Checksum,trashed"
 PAGE = 200
 TIMEOUT = 30.0
 
+# Seconds to wait before asking for a page of a listing again, once per try.
+#
+# A listing only reads, so asking again is safe, and the failures worth
+# waiting out are short: the house's connection dropping for a minute, the
+# name lookup failing meanwhile, Drive answering 429 or 5xx. One dropped
+# request used to end a whole scan part-way, with the folder marked failed
+# until somebody pressed Rescan. About two minutes in all, after which it
+# really is an outage and the scan says so.
+LIST_RETRY_WAITS = (2, 5, 15, 30, 60)
+
 # How long to wait for a free connection before giving up on a read.
 #
 # Separate from the other timeouts and much shorter, because it is not waiting
@@ -187,6 +197,26 @@ class _Credentials:
                 return super().__call__(url, method, body, headers, timeout, **kwargs)
 
         return Bounded()
+
+
+def _page(client: httpx.Client, params: dict) -> dict:
+    """One page of a listing, asked for again while the failure looks passing."""
+    for wait in (*LIST_RETRY_WAITS, None):
+        try:
+            r = client.get(f"{API}/files", params=params)
+        except httpx.TransportError as exc:
+            if wait is None:
+                raise
+            why = str(exc) or type(exc).__name__
+        else:
+            if r.status_code == 200:
+                return r.json()
+            if wait is None or not (r.status_code == 429 or r.status_code >= 500):
+                raise DriveError(f"listing failed: {r.text[:200]}")
+            why = f"HTTP {r.status_code}"
+        log.info("a Drive listing failed (%s); asking again in %ss", why, wait)
+        time.sleep(wait)
+    raise AssertionError("unreachable")
 
 
 def _client(creds: _Credentials) -> httpx.Client:
@@ -376,10 +406,7 @@ class GoogleDriveConnector:
                 if page_token:
                     params["pageToken"] = page_token
 
-                r = client.get(f"{API}/files", params=params)
-                if r.status_code != 200:
-                    raise DriveError(f"listing failed: {r.text[:200]}")
-                body = r.json()
+                body = _page(client, params)
                 out.extend(body.get("files", []))
                 page_token = body.get("nextPageToken")
                 if not page_token:
